@@ -301,6 +301,8 @@ button, .nav a, img.avatar { -webkit-touch-callout: none; -webkit-user-select: n
 .banner.warning svg { color: var(--warning); }
 .banner.danger { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .banner.danger svg { color: var(--danger); }
+.banner.success { background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+.banner.success svg { color: var(--success); }
 
 .empty { display: grid; place-items: center; text-align: center; gap: var(--space-3); padding: var(--space-7) var(--space-4); color: var(--text-muted); }
 .empty svg { width: 2.5rem; height: 2.5rem; opacity: .7; }

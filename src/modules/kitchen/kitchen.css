@@ -41,3 +41,16 @@
 .kds-line.other { opacity: .45; cursor: default; }
 .kds-line.other:active { background: transparent; }
 .kds-scope { align-self: flex-start; }
+.kds-hint { margin: 0; font-size: var(--fs-sm); }
+.kds-held > .muted { display: inline-flex; align-items: center; gap: .35em; }
+.kds-held > .muted svg { width: 1em; height: 1em; }
+.kds-held .chip { cursor: default; opacity: .8; }
+/* front of house's "Ready for mains / dessert": loud until someone in the kitchen taps it */
+.kds-calls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.kds-call { display: inline-flex; align-items: center; gap: .5em; padding: .6em 1em; border-radius: var(--radius-md); border: 2px solid var(--warning);
+  background: var(--warning-soft); color: var(--text); font-size: var(--fs-lg); font-weight: 600; cursor: pointer; }
+.kds-call svg { width: 1.2em; height: 1.2em; color: var(--warning); flex: none; }
+.kds-call-age { font-variant-numeric: tabular-nums; color: var(--text-muted); font-weight: 500; }
+.kds-call-seen { font-size: var(--fs-sm); font-weight: 500; color: var(--text-muted); border-left: 1px solid var(--border); padding-left: .6em; }
+@media (prefers-reduced-motion: no-preference) { .kds-call { animation: call-pulse 1.6s ease-in-out infinite; } }
+@keyframes call-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--warning) 35%, transparent); } }

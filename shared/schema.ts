@@ -75,7 +75,8 @@ export const Photo = z.strictObject({
   dataUrl: z.string().max(400_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/),
 });
 
-export const Category = z.strictObject({ name: text(40), sort: z.int(), color });
+/** course: 1 cooks straight away; 2 (mains) and 3 (dessert) wait until front of house calls them (shared/courses.ts). */
+export const Category = z.strictObject({ name: text(40), sort: z.int(), color, course: z.int().min(1).max(3).default(1) });
 
 /** Kitchen station, a sub-role such as Tandoor or Desserts: the menu categories it cooks and who works it. */
 export const Station = z.strictObject({ name: text(40), color, categoryIds: z.array(ref).max(100), userIds: z.array(ref).max(500) });
@@ -121,6 +122,8 @@ export const Order = z.strictObject({
   closedAt: ts.nullable(),
   voidReason: opt(200),
   totals: Totals.nullable(), // server-managed: set when the order is paid
+  // "Ready for mains / dessert": front of house tells the kitchen (course as in shared/courses.ts); the kitchen marks it seen
+  call: z.strictObject({ course: z.int().min(2).max(3), at: ts, seen: z.boolean() }).nullable().default(null),
 });
 
 export const OrderItem = z.strictObject({
@@ -130,7 +133,7 @@ export const OrderItem = z.strictObject({
   unitPrice: money,
   qty: z.int().min(1).max(999),
   note: opt(200),
-  status: z.enum(['new', 'sent', 'ready']),
+  status: z.enum(['new', 'held', 'sent', 'ready', 'served']), // held: waiting for the table's call · served: taken from the pass
   sentAt: ts.nullable(),
   voided: z.boolean(),
   voidReason: opt(200),

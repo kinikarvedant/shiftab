@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { fail, getCaller, userAndGroup, type Caller, type Ctx } from './auth.ts';
 import { sha256, verifySig } from './security.ts';
 import type { Db } from './db.ts';
-import { can, outranks, PERMISSIONS, type AuthLevel, type Permission } from '../shared/permissions.ts';
+import { can, isTop, outranks, PERMISSIONS, type AuthLevel, type Permission } from '../shared/permissions.ts';
 import { COLLECTIONS, Mutation, signingString, type CollectionName, type GroupDoc, type UserDoc } from '../shared/schema.ts';
 import { orderTotals, paidSum } from '../shared/money.ts';
 import { DEMO } from './demo.ts';
@@ -99,6 +99,15 @@ const RULES: Record<CollectionName, Rule> = {
       x.audit('order.reopened', { number: prev.number });
       return;
     }
+    if (!same(next.call, prev.call ?? null)) { // the table's call: front of house makes it (signed time), the kitchen marks it seen
+      const p = prev.call, n = next.call;
+      const seenOnly = !!p && !!n && n.seen && !p.seen && n.course === p.course && n.at === p.at;
+      if (seenOnly && !actor.can('pos.use')) {
+        if (!actor.can('kitchen.view')) return denied('kitchen.view');
+        return ['tableId', 'guests', 'status', 'discount', 'note', 'billRequested', 'voidReason'].every((k) => same(next[k], prev[k])) ? null : denied('pos.use');
+      }
+      if (n && !seenOnly) next.call = { course: n.course, at: m.at, seen: false };
+    }
     if (!same(next.discount, prev.discount)) {
       if (!actor.can('orders.discount')) return denied('orders.discount');
       x.audit('order.discount', { number: prev.number, from: prev.discount, to: next.discount });
@@ -143,7 +152,7 @@ const RULES: Record<CollectionName, Rule> = {
     if (!prev) {
       if (order.status !== 'open') return 'This order is closed.';
       if (!actor.can('pos.use')) return denied('pos.use');
-      if (next.voided || next.status === 'ready') return 'Invalid new item.';
+      if (next.voided || (next.status !== 'new' && next.status !== 'sent')) return 'Invalid new item.';
       const menuItem = next.itemId ? db.live('items', next.itemId) : null;
       if (next.itemId && !menuItem) return 'Unknown menu item.';
       if (menuItem) next.name = menuItem.name; // a menu line always shows the menu name (no "Ribeye" at a side's price)
@@ -160,8 +169,13 @@ const RULES: Record<CollectionName, Rule> = {
     if (!contentChanged) { // kitchen flow: allowed even after the order is paid (pay-first counters)
       next.sentAt = prev.sentAt;
       if (next.status === prev.status) return null;
-      if (prev.status === 'new' && next.status === 'sent') {
+      if (prev.status === 'new' && (next.status === 'sent' || next.status === 'held')) {
         if (order.status !== 'open') return 'This order is closed.';
+        next.sentAt = next.status === 'sent' ? m.at : null;
+        return need('pos.use')(x);
+      }
+      if (prev.status === 'held' || next.status === 'held') { // the table is ready: front of house calls the course (prepaid tables too)
+        if (prev.status !== 'held' || next.status !== 'sent') return 'Invalid status change.';
         next.sentAt = m.at;
         return need('pos.use')(x);
       }
@@ -213,7 +227,9 @@ const RULES: Record<CollectionName, Rule> = {
     const userId = (next ?? prev)?.userId;
     const t = userId ? userAndGroup(db, userId) : null;
     if (!t) return m.op === 'del' && !prev ? null : 'Unknown employee.';
-    const manage = actor.can('timeclock.manage') && outranks(actor.group, t.group);
+    // nobody outranks the most senior role (the owner), so they correct their own timesheet; it's audited like any edit
+    const top = userId === actor.id && isTop(actor.group, db.list('groups'));
+    const manage = actor.can('timeclock.manage') && (outranks(actor.group, t.group) || top);
     const now = (ts: number) => Math.abs(ts - m.at) <= 2 * MIN;
     const self = userId === actor.id && actor.can('timeclock.self');
 
@@ -225,7 +241,7 @@ const RULES: Record<CollectionName, Rule> = {
     }
     if (next.clockOut != null && next.clockOut <= next.clockIn) return 'Clock-out must be after clock-in.';
     if (next.clockOut != null && next.clockOut - next.clockIn > DAY) {
-      return manage ? 'A shift cannot be longer than 24 hours.' : 'That shift is over 24 hours — ask a manager to correct it.';
+      return manage ? 'A shift cannot be longer than 24 hours.' : 'That shift is over 24 hours. Tap "Fix the time" and have a manager approve the right clock-out.';
     }
     // Note: scans all shifts; index by userId if a venue ever keeps hundreds of thousands
     const clash = db.list('shifts').some((s) => s.id !== m.id && s.userId === userId

@@ -10,7 +10,7 @@ import { useApp, useCan } from '../../lib/session.ts';
 import { useFmt, uuid } from '../../lib/format.ts';
 import { photoFromFile } from '../../lib/photo.ts';
 import { Avatar, Dialog, Empty, confirmBox, toast } from '../../ui/index.tsx';
-import { ALL_PERMISSIONS, outranks, PERMISSIONS, SENSITIVE, type GroupLike, type Permission } from '../../../shared/permissions.ts';
+import { ALL_PERMISSIONS, isTop, outranks, PERMISSIONS, SENSITIVE, type GroupLike, type Permission } from '../../../shared/permissions.ts';
 import { parseMoney } from '../../../shared/money.ts';
 import { Station, type GroupDoc, type StationDoc, type UserDoc } from '../../../shared/schema.ts';
 import type { ModuleProps } from '../index.ts';
@@ -279,7 +279,8 @@ function PersonDialog({ user: u, me, mine, groups, onClose }: { user: UserDoc; m
   return (
     <Dialog open wide onClose={onClose} title={u.name} footer={<button className="btn ghost" onClick={onClose}>Done</button>}>
       {!editable && <div className="banner warning"><Lock /> <span className="grow">{u.name}'s role ({g?.name ?? 'unknown'}) is as senior as yours or more, so you can only view their profile.</span></div>}
-      {self && <div className="banner"><Lock /> <span className="grow">This is you. You can change your name, colour, photo and PIN; someone senior changes your role, status and back-office login.</span></div>}
+      {self && <div className="banner"><Lock /> <span className="grow">This is you. Change your name, colour, photo and PIN here, and your password under Settings → Account.{isTop(mine, groups)
+        ? " Nobody can change their own role or switch themselves off, so the venue always keeps an owner." : ' Someone more senior changes your role and status.'}</span></div>}
 
       <div className="row">
         <Avatar user={{ id: u.id, name: name || u.name, color }} size="lg" />
@@ -547,7 +548,7 @@ function GroupDialog({ group, mine, all, members, onClose, onCreated }: {
       <button className="btn ghost" onClick={onClose}>{ro ? 'Close' : 'Cancel'}</button>
       {!ro && <button className="btn primary" type="submit" form="group-form" disabled={busy}>{group ? 'Save role' : 'Create role'}</button>}
     </>}>
-      {ro && <div className="banner warning"><Lock /> <span className="grow">{group!.id === mine.id ? 'This is your own role — someone more senior has to change it.' : "This role is as senior as yours or more, so it's read-only for you."}</span></div>}
+      {ro && <div className="banner warning"><Lock /> <span className="grow">{group!.id === mine.id ? (isTop(mine, all) ? 'This is your own role. It stays as it is so the venue always has someone who can do everything.' : 'This is your own role — someone more senior has to change it.') : "This role is as senior as yours or more, so it's read-only for you."}</span></div>}
       {group && !ro && members > 0 && <p className="small muted">{members} {members === 1 ? 'person has' : 'people have'} this role. Give them another role before deleting it.</p>}
       <form id="group-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <fieldset className="plain stack" disabled={ro || busy}>

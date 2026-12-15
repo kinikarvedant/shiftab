@@ -18,4 +18,7 @@
 .table-card.seated { --c: var(--accent); --bg2: var(--accent-soft); border-width: 2px; }
 .table-card.ordered { --c: var(--success); --bg2: var(--success-soft); border-width: 2px; }
 .table-card.bill { --c: var(--danger); --bg2: var(--danger-soft); border-width: 3px; }
+.table-card.ready { --c: var(--success); --bg2: var(--success-soft); border-width: 3px; animation: ready-glow 1.6s ease-in-out infinite; }
+@keyframes ready-glow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .table-card.ready { animation: none; } }
 .table-card.paid { --c: var(--success); border-width: 2px; border-style: dashed; }   /* paid, food still to be served */

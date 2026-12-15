@@ -17,7 +17,7 @@ export function staffRoutes(app: FastifyInstance, ctx: Ctx) {
     const self = userId === me.user.id;
     if (self && allowSelf) return { ...t, self };
     if (!self && outranks(me.group, t.group) && me.group.permissions.includes('staff.manage')) return { ...t, self };
-    return fail(403, self ? 'Ask someone senior to change that for you.' : 'You can only manage people below your rank.');
+    return fail(403, self ? 'Change your own password under Settings → Account.' : 'You can only manage people below your rank.');
   }
 
   function groupFor(me: ReturnType<typeof requireSession>, groupId: string) {

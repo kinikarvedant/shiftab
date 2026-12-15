@@ -1,14 +1,15 @@
 // Time clock: your own punches and hours; with timeclock.manage, who's on now and the weekly timesheet.
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Coffee, Download, Lock, LogIn, LogOut, Play, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Coffee, Download, Lock, LogIn, LogOut, Pencil, Play, Plus, RotateCcw, Trash2, Users } from 'lucide-react';
 import { table } from '../../lib/db.ts';
-import { remove, write } from '../../lib/sync.ts';
+import { remove, write, type Signer } from '../../lib/sync.ts';
 import { useApp, useCan } from '../../lib/session.ts';
 import { api, ApiError, errorText } from '../../lib/api.ts';
 import { elapsedText, hoursText, useFmt, useNow, uuid } from '../../lib/format.ts';
 import { Avatar, Dialog, Empty, confirmBox, toast } from '../../ui/index.tsx';
-import { outranks } from '../../../shared/permissions.ts';
+import { withApproval } from '../../ui/approve.tsx';
+import { isTop, outranks } from '../../../shared/permissions.ts';
 import { addDays, businessDay, dateRange, localDate, localTime, weekStart } from '../../../shared/time.ts';
 import type { ShiftDoc, UserDoc } from '../../../shared/schema.ts';
 import type { ModuleProps } from '../index.ts';
@@ -50,18 +51,22 @@ export default function Timeclock(_: ModuleProps) {
           </div>
         )}
       </div>
-      {team ? <Team /> : <MyTime canPunch={can('timeclock.self')} />}
+      {team ? <Team /> : <MyTime canPunch={can('timeclock.self')} manage={manage} />}
     </div>
   );
 }
 
 // ---------- My time ----------
-function MyTime({ canPunch }: { canPunch: boolean }) {
+function MyTime({ canPunch, manage }: { canPunch: boolean; manage: boolean }) {
   const fmt = useFmt();
   const now = useNow(15_000);
   const me = useApp().session!.user;
   const mine = useLiveQuery(() => table('shifts').where('userId').equals(me.id).toArray(), [me.id]);
+  const groups = useLiveQuery(() => table('groups').toArray(), []);
   const [busy, setBusy] = useState(false);
+  const [fixing, setFixing] = useState<{ signer?: Signer } | null>(null);
+  const g = groups?.find((x) => x.id === me.groupId);
+  const selfFix = manage && !!g && isTop(g, groups!); // the owner corrects their own time; nobody is above them
   if (!mine) return <div className="skeleton" style={{ height: '12rem' }} />;
 
   const day = (t: number) => businessDay(t, fmt.tz, fmt.settings?.dayStartHour ?? 4);
@@ -115,7 +120,20 @@ function MyTime({ canPunch }: { canPunch: boolean }) {
           : <button className="btn xl success" disabled={busy} onClick={punch}><LogIn /> Clock in</button>)}
       </section>
       {open && flagOf(open, now) === 'stale' && (
-        <div className="banner warning"><AlertTriangle /> <span className="grow">Forgot to clock out? Clock out now and ask a manager to correct the time.</span></div>
+        <div className="banner warning"><AlertTriangle />
+          {selfFix || !manage ? <>
+            <span className="grow">Forgot to clock out? Set the time you really left.{selfFix ? '' : ' A manager approves it here with their password.'}</span>
+            <button className="btn outline" onClick={async () => {
+              if (selfFix) return setFixing({});
+              const signer = await withApproval('timeclock.manage', 'Correcting your shift'); // a manager approves on this screen
+              if (signer) setFixing({ signer });
+            }}><Pencil /> Fix the time</button>
+          </> : <span className="grow">Forgot to clock out? Someone more senior can correct it under Time → Team.</span>}
+        </div>
+      )}
+      {fixing && open && (
+        <ShiftDialog draft={{ shift: open, userId: me.id, date: localDate(open.clockIn, fmt.tz) }} users={[me]} why={() => null} fmt={fmt}
+          signer={fixing.signer} onSaved={() => {}} onClose={() => setFixing(null)} />
       )}
 
       <div className="grid-auto">
@@ -197,7 +215,7 @@ function Team() {
   const why = (u: UserDoc): string | null => {
     const g = groupOf(u);
     if (level === 'vault') return 'Offline sign-in is read-only. Reconnect to make changes.';
-    if (u.id === me.id) return 'This is your own timesheet. Ask someone senior to correct it.';
+    if (u.id === me.id) return mine && isTop(mine, data.groups) ? null : 'This is your own timesheet. Ask someone senior to correct it.';
     return mine && g && outranks(mine, g) ? null : `${u.name} is ranked at or above you, so their timesheet is read-only.`;
   };
 
@@ -339,7 +357,7 @@ function Team() {
             </table>
           </div>
         )}
-        <p className="small muted row nowrap"><Lock className="tc-ro" aria-hidden="true" /> You can correct timesheets for people ranked below you. Rows with a lock are read-only.</p>
+        <p className="small muted row nowrap"><Lock className="tc-ro" aria-hidden="true" /> You can correct timesheets for people ranked below you{mine && isTop(mine, data.groups) ? ', and your own' : ''}. Rows with a lock are read-only.</p>
       </section>
 
       {edit && <ShiftDialog draft={edit} users={data.users} why={why} fmt={fmt} onSaved={saved} onClose={() => setEdit(null)} />}
@@ -347,8 +365,8 @@ function Team() {
   );
 }
 
-function ShiftDialog({ draft, users, why, fmt, onSaved, onClose }: {
-  draft: Draft; users: UserDoc[]; why: (u: UserDoc) => string | null; fmt: Fmt;
+function ShiftDialog({ draft, users, why, fmt, signer, onSaved, onClose }: {
+  draft: Draft; users: UserDoc[]; why: (u: UserDoc) => string | null; fmt: Fmt; signer?: Signer; // signer: a manager approving on someone's own screen
   onSaved: (doc: ShiftDoc | null, id: string) => void; onClose: () => void;
 }) {
   const x = draft.shift;
@@ -374,7 +392,7 @@ function ShiftDialog({ draft, users, why, fmt, onSaved, onClose }: {
     const doc = { id: x?.id ?? uuid(), userId: user.id, clockIn: t.clockIn, clockOut: t.clockOut, breakMin: min, breakStart: x?.breakStart ?? null, note: note.trim(), review: false };
     setBusy(true);
     try {
-      await write('shifts', doc);
+      await write('shifts', doc, signer);
       toast(x ? 'Shift updated' : 'Shift added', 'success');
       onSaved({ ...doc, updatedAt: Date.now(), updatedBy: '' }, doc.id);
       onClose();
@@ -387,7 +405,7 @@ function ShiftDialog({ draft, users, why, fmt, onSaved, onClose }: {
       message: `${user?.name ?? 'Shift'}: ${fmt.dateTime(x.clockIn)}. It's removed from the timesheet (the audit log keeps a record).`,
     }))) return;
     try {
-      await remove('shifts', x.id);
+      await remove('shifts', x.id, signer);
       toast('Shift deleted', 'success');
       onSaved(null, x.id);
       onClose();

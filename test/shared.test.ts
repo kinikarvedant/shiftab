@@ -4,6 +4,7 @@ import { orderTotals, parseMoney, formatMoney } from '../shared/money.ts';
 import { businessDay, weekStart, zonedTime, addDays } from '../shared/time.ts';
 import { buildReport, groupRows, groupingFor, type Dataset } from '../shared/report.ts';
 import { can, canGrant, DEFAULT_GROUPS, outranks } from '../shared/permissions.ts';
+import { planSend } from '../shared/courses.ts';
 
 test('order totals: exclusive tax, service, discount caps, voids', () => {
   const lines = [{ unitPrice: 1000, qty: 2, voided: false }, { unitPrice: 550, qty: 1, voided: false }, { unitPrice: 9999, qty: 1, voided: true }];
@@ -168,4 +169,16 @@ test('report: long ranges group by week or month', () => {
   assert.deepEqual(weeks.map((w) => [w.date, w.until]), [['2026-11-16', '2026-11-22'], ['2026-11-23', '2026-11-29']]);
   assert.equal(weeks[1]!.revenue, r.totals.revenue);
   assert.equal(weeks.reduce((a, w) => a + w.profit, 0), r.totals.profit);
+});
+
+test('courses: mains and dessert sent with starters wait for the call; a later dessert goes straight through', () => {
+  const course: Record<string, number> = { soup: 1, steak: 2, fries: 2, cake: 3, wine: 1 };
+  const L = (name: string, status = 'new', voided = false) => ({ name, status, voided });
+  const plan = (lines: ReturnType<typeof L>[]) => Object.fromEntries(planSend(lines, (l) => course[l.name], (l) => l.name !== 'wine').map((x) => [x.line.name, x.hold]));
+  assert.deepEqual(plan([L('soup'), L('steak'), L('fries'), L('cake'), L('wine')]), { soup: false, steak: true, fries: true, cake: true, wine: false });
+  assert.deepEqual(plan([L('steak'), L('cake'), L('wine')]), { steak: false, cake: true, wine: false }, 'no starters: mains go now, dessert waits');
+  assert.deepEqual(plan([L('steak', 'served'), L('cake')]), { cake: false }, 'mains already out: dessert goes now');
+  assert.deepEqual(plan([L('steak', 'sent'), L('cake')]), { cake: true }, 'mains still cooking: dessert waits');
+  assert.deepEqual(plan([L('soup', 'sent', true), L('steak')]), { steak: false }, 'a voided starter holds nothing');
+  assert.deepEqual(plan([L('wine'), L('steak')]), { wine: false, steak: false }, 'drinks never hold food');
 });

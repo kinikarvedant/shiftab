@@ -58,6 +58,9 @@ export function can(
 /** Rank rule: you may only manage people/groups strictly below you. */
 export const outranks = (actor: GroupLike, target: GroupLike) => actor.rank > target.rank;
 
+/** The most senior role (normally Owner): nobody can manage it, so it manages itself where that's safe. */
+export const isTop = (g: GroupLike, all: GroupLike[]) => !all.some((x) => x.rank > g.rank);
+
 /** Granting rule: a group may only be given permissions the actor holds. */
 export const canGrant = (actor: GroupLike, perms: string[]) => perms.every((p) => actor.permissions.includes(p));
 

@@ -87,3 +87,10 @@ dialog .ticket { height: auto; }
   .cats { position: sticky; top: var(--topbar-h); z-index: 5; }
   .ticket-bar { position: sticky; bottom: var(--bottombar-h); z-index: 5; }
 }
+/* "Ready for mains / dessert": tell the kitchen the table is ready */
+.call-row { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.call-row > .small { display: flex; align-items: center; gap: .35em; }
+.call-row > .small svg { width: 1em; height: 1em; flex: none; }
+.call-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.call-buttons .btn { flex: 1 1 auto; }
+.call-row .btn[aria-pressed='true']:not(.primary) { border-color: var(--success); color: var(--success); }

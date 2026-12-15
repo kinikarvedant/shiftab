@@ -9,6 +9,7 @@ import type { Permission } from '../shared/permissions.ts';
 import { go, useRoute } from './lib/router.ts';
 import { useSettings } from './lib/format.ts';
 import { MODULES } from './modules/index.ts';
+import { useReadyAlerts } from './modules/order/lib.ts';
 import { AskHost, Avatar, BrandMark, FoldToggle, Toasts, Watermark, ask, openWithPassword, toast, useFold } from './ui/index.tsx';
 import { setBrand } from './lib/display.ts';
 import { ApproveHost } from './ui/approve.tsx';
@@ -53,6 +54,7 @@ function Shell() {
   const locked = MODULES.filter((m) => m.nav !== false && !visible.includes(m) && m.anyOf.some(needsPassword));
   useEffect(() => { if (groups && !mod && fallback) go(fallback.id); }, [groups, mod, fallback]);
   const groupName = groups?.find((g) => g.id === session!.user.groupId)?.name;
+  useReadyAlerts(!!groups && can('pos.use') && id !== 'kitchen'); // the floor hears when food is bumped
 
   // wall surface (kitchen display / TV): vw-based root size, nav shrinks to a slim rail
   const wall = !!mod?.wall;

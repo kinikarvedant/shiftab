@@ -119,6 +119,7 @@ async function seed(app: FastifyInstance, ctx: Ctx) {
   }
 
   const cats = new Map(db.list('categories').map((c) => [c.name, c.id]));
+  const courseOf = (it: any) => db.live('categories', it.categoryId)?.course ?? 1;
   const menu = (cat: string) => db.list('items').filter((it) => it.categoryId === cats.get(cat));
   const [starters, mains, sides, desserts, drinks] = ['Starters', 'Mains', 'Sides', 'Desserts', 'Drinks'].map(menu);
   const tables = db.list('tables');
@@ -151,11 +152,13 @@ async function seed(app: FastifyInstance, ctx: Ctx) {
     const closedAt = open ? null : openedAt + (dineIn ? 40 + Math.floor(r() * 50) : 8 + Math.floor(r() * 10)) * MIN;
     const totals = orderTotals([...lines.values()].map((l) => ({ unitPrice: l.it.price, qty: l.qty, voided: false })), discount, settings);
     const id = randomUUID();
+    const first = Math.min(...[...lines.values()].filter((l) => l.it.sendToKitchen).map((l) => courseOf(l.it)));
     for (const { it, qty } of lines.values()) {
-      const sentAt = openedAt + 2 * MIN;
+      // tables mid-service: the first course is cooking, later ones wait for the table's call
+      const status = open && !open.bill && it.sendToKitchen ? (courseOf(it) > first ? 'held' : 'sent') : 'served';
       put('orderItems', {
         orderId: id, itemId: it.id, name: it.name, unitPrice: it.price, qty, note: '', voided: false, voidReason: '',
-        status: open && !open.bill && it.sendToKitchen ? 'sent' : 'ready', sentAt, addedBy: by, addedAt: openedAt + MIN,
+        status, sentAt: status === 'held' ? null : openedAt + 2 * MIN, addedBy: by, addedAt: openedAt + MIN,
       }, open ? now : closedAt!, by);
     }
     put('orders', {

@@ -3,7 +3,7 @@
 
 export interface Preset {
   label: string;
-  menu: { name: string; color: string; items: [name: string, price: number, sendToKitchen?: boolean][] }[];
+  menu: { name: string; color: string; course?: number; items: [name: string, price: number, sendToKitchen?: boolean][] }[];
   floor: { name: string; tables: [name: string, seats: number][] }[];
 }
 
@@ -15,9 +15,9 @@ export const PRESETS: Record<string, Preset> = {
     label: 'Restaurant',
     menu: [
       { name: 'Starters', color: '#f59e0b', items: [['Soup of the day', 650], ['Garlic bread', 450], ['Calamari', 950], ['Bruschetta', 750]] },
-      { name: 'Mains', color: '#ef4444', items: [['Ribeye steak', 2900], ['Roast chicken', 1850], ['Salmon fillet', 2200], ['Mushroom risotto', 1650], ['Burger & fries', 1600]] },
-      { name: 'Sides', color: '#84cc16', items: [['Fries', 450], ['Green salad', 500], ['Mash', 450]] },
-      { name: 'Desserts', color: '#ec4899', items: [['Chocolate fondant', 850], ['Cheesecake', 800], ['Ice cream', 600]] },
+      { name: 'Mains', color: '#ef4444', course: 2, items: [['Ribeye steak', 2900], ['Roast chicken', 1850], ['Salmon fillet', 2200], ['Mushroom risotto', 1650], ['Burger & fries', 1600]] },
+      { name: 'Sides', color: '#84cc16', course: 2, items: [['Fries', 450], ['Green salad', 500], ['Mash', 450]] },
+      { name: 'Desserts', color: '#ec4899', course: 3, items: [['Chocolate fondant', 850], ['Cheesecake', 800], ['Ice cream', 600]] },
       { name: 'Drinks', color: '#06b6d4', items: [['Still water', 300, false], ['Cola', 350, false], ['House red (glass)', 800, false], ['House white (glass)', 800, false], ['Espresso', 300, false]] },
     ],
     floor: [

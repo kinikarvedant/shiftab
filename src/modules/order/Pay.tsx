@@ -42,7 +42,7 @@ export function PayDialog({ open, onClose, o }: { open: boolean; onClose: () => 
     if (problem || amt == null || !o.order) return;
     setBusy(true);
     try {
-      await sendLines(o.lines); // anything not yet fired goes to the kitchen now
+      await sendLines(o.order, o.lines); // anything not yet fired goes to the kitchen now
       const me = getApp().session!.user.id;
       await write('payments', { id: uuid(), orderId: o.order.id, method, amount: amt, tip: tipC ?? 0, tendered: cash ? tend : null, takenBy: me, at: Date.now() });
       if (amt === o.balance) {

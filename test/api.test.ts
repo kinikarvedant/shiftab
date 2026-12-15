@@ -26,7 +26,7 @@ async function call(method: string, url: string, jar: Jar = {}, payload?: unknow
   return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
 }
 
-const owner: Jar = {};
+const owner: Jar = {}, mgr: Jar = {}; // mgr: the manager signed in by the rank test
 let staffKey: Buffer, ownerKey: Buffer, staffId = '', ownerId = '';
 const docs = new Map<string, any>();
 
@@ -221,7 +221,6 @@ test('rank rules: a manager cannot touch the owner or grant owner-only permissio
   const managerGroup = find('groups', (g) => g.name === 'Manager');
   const created = await call('POST', '/api/staff', owner, { name: 'Max Manager', groupId: managerGroup.id, color: '#60a5fa' });
   await call('POST', `/api/staff/${created.body.id}/login`, owner, { email: 'max@example.com', password: 'manager password 1' });
-  const mgr: Jar = {};
   assert.equal((await call('POST', '/api/auth/login', mgr, { email: 'max@example.com', password: 'manager password 1' })).status, 200);
   assert.equal((await call('PATCH', `/api/staff/${ownerId}`, mgr, { active: false })).status, 403);
   assert.equal((await call('POST', '/api/groups', mgr, { name: 'Sneaky', rank: 70, permissions: ['settings.manage'], color: '#000000' })).status, 403);
@@ -334,4 +333,76 @@ test('the server reports a stable instance id, so devices notice when the databa
   const a = (await call('GET', '/api/state', {})).body.instance, b = (await call('GET', '/api/state', {})).body.instance;
   assert.match(a, /^[0-9a-f-]{36}$/);
   assert.equal(a, b);
+});
+
+test('the owner corrects their own forgotten clock-out; a manager still cannot edit their own', async () => {
+  const at = Date.now() - 30 * 3_600_000, id = randomUUID();
+  const shift = { userId: ownerId, clockIn: at, clockOut: null, breakMin: 0, note: '' };
+  let r = await push(owner, mutation('shifts', id, shift, ownerId, null));
+  assert.equal(r.body.results[0].ok, true, 'nobody outranks the owner, so they add their own shift');
+  r = await push(owner, mutation('shifts', id, { ...shift, clockOut: at + 9 * 3_600_000, note: 'Forgot to clock out' }, ownerId, null));
+  assert.equal(r.body.results[0].ok, true, 'and fix its clock-out');
+  docs.clear(); await pull(owner);
+  const max = find('users', (u) => u.name === 'Max Manager');
+  r = await push(mgr, mutation('shifts', randomUUID(), { userId: max.id, clockIn: at, clockOut: at + 3_600_000, breakMin: 0, note: '' }, max.id, null));
+  assert.match(r.body.results[0].error, /only clock yourself in/, 'a manager is not the most senior, so the owner fixes theirs');
+});
+
+test('kitchen bumps single dishes; the floor marks them served; a new line cannot skip the kitchen', async () => {
+  const item = find('items', (i) => i.name === 'Calamari');
+  const orderId = randomUUID(), a = randomUUID(), b = randomUUID();
+  const order = { number: 'A-50', type: 'takeaway', tableId: null, guests: 0, status: 'open', discount: null, note: '', billRequested: false,
+    openedBy: staffId, openedAt: Date.now(), closedAt: null, voidReason: '', totals: null };
+  const line = { orderId, itemId: item.id, name: item.name, unitPrice: item.price, qty: 1, note: '', status: 'sent', sentAt: null, voided: false, voidReason: '', addedBy: staffId, addedAt: Date.now() };
+  let r = await push(deviceOnly(), mutation('orders', orderId, order, staffId, staffKey), mutation('orderItems', a, line, staffId, staffKey), mutation('orderItems', b, line, staffId, staffKey));
+  assert.deepEqual(r.body.results.map((x: any) => x.ok), [true, true, true]);
+  r = await push(deviceOnly(), mutation('orderItems', randomUUID(), { ...line, status: 'served' }, staffId, staffKey));
+  assert.match(r.body.results[0].error, /Invalid new item/);
+  r = await push(deviceOnly(), mutation('orderItems', a, { ...line, status: 'ready' }, staffId, staffKey));
+  assert.equal(r.body.results[0].ok, true, 'one dish bumped on its own');
+  r = await push(deviceOnly(), mutation('orderItems', a, { ...line, status: 'served' }, staffId, staffKey));
+  assert.equal(r.body.results[0].ok, true, 'and taken out');
+  docs.clear(); await pull(owner);
+  assert.equal(docs.get(`orderItems/${a}`).status, 'served');
+  assert.equal(docs.get(`orderItems/${b}`).status, 'sent', 'the other dish is still cooking');
+});
+
+test('courses: Send can hold a dish; only front of house calls it, and the kitchen timer starts at the call', async () => {
+  const item = find('items', (i) => i.name === 'Ribeye steak');
+  const orderId = randomUUID(), a = randomUUID();
+  const order = { number: 'A-51', type: 'takeaway', tableId: null, guests: 0, status: 'open', discount: null, note: '', billRequested: false,
+    openedBy: staffId, openedAt: Date.now(), closedAt: null, voidReason: '', totals: null };
+  const line = { orderId, itemId: item.id, name: item.name, unitPrice: item.price, qty: 1, note: '', status: 'new', sentAt: null, voided: false, voidReason: '', addedBy: staffId, addedAt: Date.now() };
+  let r = await push(deviceOnly(), mutation('orders', orderId, order, staffId, staffKey), mutation('orderItems', a, line, staffId, staffKey),
+    mutation('orderItems', a, { ...line, status: 'held', sentAt: 123 }, staffId, staffKey));
+  assert.deepEqual(r.body.results.map((x: any) => x.ok), [true, true, true]);
+  r = await push(deviceOnly(), mutation('orderItems', a, { ...line, status: 'ready' }, staffId, staffKey));
+  assert.match(r.body.results[0].error, /Invalid status change/, 'the kitchen cannot finish a course nobody called');
+  r = await push(deviceOnly(), mutation('orderItems', a, { ...line, status: 'held', qty: 3 }, staffId, staffKey));
+  assert.match(r.body.results[0].error, /only be voided/, 'a held dish is already with the kitchen');
+  const at = Date.now();
+  r = await push(deviceOnly(), mutation('orderItems', a, { ...line, status: 'sent' }, staffId, staffKey, at));
+  assert.equal(r.body.results[0].ok, true, 'front of house calls the course');
+  docs.clear(); await pull(owner);
+  assert.equal(docs.get(`orderItems/${a}`).sentAt, at);
+});
+
+test('table calls: front of house says the table is ready for mains; the kitchen can only mark it seen', async () => {
+  const orderId = randomUUID();
+  const order = { number: 'A-52', type: 'dine_in', tableId: find('tables', () => true).id, guests: 2, status: 'open', discount: null, note: '', billRequested: false,
+    openedBy: staffId, openedAt: Date.now(), closedAt: null, voidReason: '', totals: null };
+  let r = await push(deviceOnly(), mutation('orders', orderId, order, staffId, staffKey));
+  assert.equal(r.body.results[0].ok, true);
+  const at = Date.now();
+  r = await push(deviceOnly(), mutation('orders', orderId, { ...order, call: { course: 2, at: 1, seen: true } }, staffId, staffKey, at));
+  assert.equal(r.body.results[0].ok, true, 'front of house calls mains');
+  docs.clear(); await pull(owner);
+  assert.deepEqual(docs.get(`orders/${orderId}`).call, { course: 2, at, seen: false }, 'stamped with the signed time, not yet seen');
+  const kim = find('users', (u) => u.name === 'Kim Kitchen'), k = pinKey(kim.pinSalt, '2222');
+  r = await push(deviceOnly(), mutation('orders', orderId, { ...order, call: { course: 3, at, seen: false } }, kim.id, k));
+  assert.match(r.body.results[0].error, /Take and edit orders/, 'the kitchen cannot make calls');
+  r = await push(deviceOnly(), mutation('orders', orderId, { ...order, guests: 9, call: { course: 2, at, seen: true } }, kim.id, k));
+  assert.match(r.body.results[0].error, /Take and edit orders/, 'nor slip other changes in with "seen"');
+  r = await push(deviceOnly(), mutation('orders', orderId, { ...order, call: { course: 2, at, seen: true } }, kim.id, k));
+  assert.equal(r.body.results[0].ok, true, 'the kitchen marks it seen');
 });

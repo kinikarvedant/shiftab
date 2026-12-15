@@ -1,7 +1,7 @@
 // Floor: every table's live state and running total, open tickets, quick takeaway.
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CalendarClock, CheckCircle2, Plus, Receipt, ShoppingBag, Users, Utensils, Armchair } from 'lucide-react';
+import { BellRing, CalendarClock, CheckCircle2, Plus, Receipt, ShoppingBag, Users, Utensils, Armchair } from 'lucide-react';
 import { table } from '../../lib/db.ts';
 import { write } from '../../lib/sync.ts';
 import { go } from '../../lib/router.ts';
@@ -13,7 +13,7 @@ import type { ModuleProps } from '../index.ts';
 import type { OrderDoc, ReservationDoc, TableDoc } from '../../../shared/schema.ts';
 import './floor.css';
 
-type State = 'free' | 'reserved' | 'seated' | 'ordered' | 'bill' | 'paid';
+type State = 'free' | 'reserved' | 'seated' | 'ordered' | 'bill' | 'paid' | 'ready';
 const STATE: Record<State, { label: string; icon: typeof Users }> = {
   free: { label: 'Free', icon: Armchair },
   reserved: { label: 'Reserved', icon: CalendarClock },
@@ -21,6 +21,7 @@ const STATE: Record<State, { label: string; icon: typeof Users }> = {
   ordered: { label: 'Ordered', icon: Utensils },
   bill: { label: 'Bill', icon: Receipt },
   paid: { label: 'Paid', icon: CheckCircle2 }, // prepaid, waiting for food; staff close it once served
+  ready: { label: 'Food ready', icon: BellRing }, // the kitchen bumped dishes nobody has taken out yet
 };
 
 export default function Floor(_: ModuleProps) {
@@ -58,7 +59,8 @@ export default function Floor(_: ModuleProps) {
       const total = sums.reduce((a, s) => a + s.totals.total, 0);
       const sent = orders.some((o) => data.lines.some((l) => l.orderId === o.id && l.status !== 'new' && !l.voided));
       const paidUp = sums.length > 0 && sums.every((s) => s.count > 0 && s.paid > 0 && s.balance === 0);
-      const state: State = paidUp ? 'paid' : orders.some((o) => o.billRequested) ? 'bill' : orders.length ? (sent ? 'ordered' : 'seated') : res ? 'reserved' : 'free';
+      const atPass = orders.some((o) => data.lines.some((l) => l.orderId === o.id && l.status === 'ready' && !l.voided));
+      const state: State = atPass ? 'ready' : paidUp ? 'paid' : orders.some((o) => o.billRequested) ? 'bill' : orders.length ? (sent ? 'ordered' : 'seated') : res ? 'reserved' : 'free';
       return { t, orders, res, total, state, guests: orders.reduce((a, o) => a + o.guests, 0), since: orders[0]?.openedAt };
     });
     const takeaways = data.orders.filter((o) => !o.tableId).sort((a, b) => a.openedAt - b.openedAt).map((o) => ({ o, s: sum(o) }));
@@ -78,7 +80,7 @@ export default function Floor(_: ModuleProps) {
       <div className="page-head">
         <div>
           <h1>Floor</h1>
-          <p className="small">{counts.free ?? 0} free · {(counts.seated ?? 0) + (counts.ordered ?? 0) + (counts.bill ?? 0) + (counts.paid ?? 0)} occupied · {counts.reserved ?? 0} reserved</p>
+          <p className="small">{counts.free ?? 0} free · {view.cards.length - (counts.free ?? 0) - (counts.reserved ?? 0)} occupied · {counts.reserved ?? 0} reserved</p>
         </div>
         <button className="btn primary lg" onClick={takeaway}><ShoppingBag /> New takeaway</button>
       </div>
@@ -123,7 +125,7 @@ export default function Floor(_: ModuleProps) {
           <h2>Takeaway & counter</h2>
           <div className="tables-grid">
             {view.takeaways.map(({ o, s }) => (
-              <button key={o.id} className={`table-card ${o.billRequested ? 'bill' : s.count ? 'ordered' : 'seated'}`} onClick={() => go(`order/${o.id}`)}>
+              <button key={o.id} className={`table-card ${data.lines.some((l) => l.orderId === o.id && l.status === 'ready' && !l.voided) ? 'ready' : o.billRequested ? 'bill' : s.count ? 'ordered' : 'seated'}`} onClick={() => go(`order/${o.id}`)}>
                 <div className="row between nowrap"><span className="t-name code">{o.number}</span><span className="t-state"><ShoppingBag aria-hidden="true" />Takeaway</span></div>
                 <div className="row between nowrap t-meta">
                   <span className="small">{s.count} items · {elapsedText(now - o.openedAt)}</span>

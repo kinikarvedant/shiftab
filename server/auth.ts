@@ -198,7 +198,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
       const preset = PRESETS[body.preset];
       preset.menu.forEach((cat, ci) => {
         const catId = randomUUID();
-        db.put('categories', catId, { name: cat.name, sort: ci, color: cat.color }, ownerId);
+        db.put('categories', catId, { name: cat.name, sort: ci, color: cat.color, course: cat.course ?? 1 }, ownerId);
         cat.items.forEach(([name, price, kitchen = true], ii) =>
           db.put('items', randomUUID(), { name, categoryId: catId, price, active: true, sort: ii, sendToKitchen: kitchen }, ownerId));
       });

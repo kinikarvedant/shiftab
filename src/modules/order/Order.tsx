@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeft, Ban, ChefHat, Minus, MoreHorizontal, NotebookPen, Percent, Plus, Receipt, Search, Send, ShoppingBag,
-  Tag, Trash2, Users, ArrowRightLeft, CircleDollarSign, RotateCcw, Check, CheckCircle2,
+  Tag, Trash2, Users, ArrowRightLeft, CircleDollarSign, RotateCcw, Check, CheckCircle2, BellRing, Hourglass,
 } from 'lucide-react';
 import { table } from '../../lib/db.ts';
 import { remove, write, type Signer } from '../../lib/sync.ts';
@@ -16,7 +16,8 @@ import { withApproval } from '../../ui/approve.tsx';
 import { formatBp, minorDigits, parseMoney } from '../../../shared/money.ts';
 import type { ItemDoc, OrderDoc, OrderItemDoc } from '../../../shared/schema.ts';
 import type { ModuleProps } from '../index.ts';
-import { closeOrder, sendLines, useOrder } from './lib.ts';
+import { callCourse, closeOrder, markServed, sendLines, useOrder } from './lib.ts';
+import { COURSE_CALL } from '../../../shared/courses.ts';
 import { PayDialog } from './Pay.tsx';
 import './order.css';
 
@@ -102,9 +103,9 @@ export default function Order({ params: [orderId] }: ModuleProps) {
     if (reason) await run(write('orderItems', { ...l, voided: true, voidReason: reason }, signer));
   }
   async function send() {
-    const n = o!.unsent.length;
-    await run(sendLines(o!.lines));
-    if (n) toast(`Sent ${n} item${n === 1 ? '' : 's'} to the kitchen`, 'success');
+    const n = o!.unsent.reduce((a, l) => a + l.qty, 0);
+    const held = await sendLines(order, o!.lines).catch((e) => { toast(errorText(e), 'error'); return null; });
+    if (n && held != null) toast(held ? `Sent ${n - held} to the kitchen · ${held} on hold until the table is ready` : `Sent ${n} item${n === 1 ? '' : 's'} to the kitchen`, 'success');
   }
 
   const ticket = (
@@ -189,6 +190,7 @@ function Ticket({ order, o, now, onEdit, onInc, onDec, onSend, onPay, onClose }:
   const fmt = useFmt();
   const t = o.totals;
   const paidUp = o.count > 0 && o.paid > 0 && o.balance === 0; // prepaid table waiting for its food
+  const atPass = o.lines.filter((l) => l.status === 'ready' && !l.voided); // bumped by the kitchen, not yet taken out
   return (
     <div className="ticket">
       <ul className="lines" aria-label="Items on this ticket">
@@ -207,7 +209,10 @@ function Ticket({ order, o, now, onEdit, onInc, onDec, onSend, onPay, onClose }:
               {l.note && <span className="line-note">{l.note}</span>}
               {l.voided && <span className="line-note danger-text">Void: {l.voidReason}</span>}
               {!l.voided && l.status !== 'new' && (
-                <span className={`pill ${l.status === 'ready' ? 'success' : 'info'}`}><ChefHat aria-hidden="true" />{l.status === 'ready' ? 'Ready' : `Sent ${l.sentAt ? elapsedText(now - l.sentAt) : ''}`}</span>
+                <span className={`pill ${l.status === 'ready' ? 'success' : l.status === 'served' ? '' : l.status === 'held' ? 'warning' : 'info'}`}>
+                  {l.status === 'served' ? <><Check aria-hidden="true" />Served</> : l.status === 'held' ? <><Hourglass aria-hidden="true" />On hold</>
+                    : <><ChefHat aria-hidden="true" />{l.status === 'ready' ? 'Ready' : `Sent ${l.sentAt ? elapsedText(now - l.sentAt) : ''}`}</>}
+                </span>
               )}
             </button>
             <span className="money line-price">{fmt.money(l.unitPrice * l.qty)}</span>
@@ -223,6 +228,30 @@ function Ticket({ order, o, now, onEdit, onInc, onDec, onSend, onPay, onClose }:
           {o.paid > 0 && <div><dt>Paid</dt><dd className="money">−{fmt.money(o.paid)}</dd></div>}
           <div className="grand"><dt>{o.paid > 0 ? 'Balance' : 'Total'}</dt><dd className="money">{fmt.money(o.paid > 0 ? o.balance : t.total)}</dd></div>
         </dl>
+        {order.tableId && o.lines.some((l) => !l.voided && l.status !== 'new') && (
+          <div className="call-row" role="group" aria-label="Tell the kitchen the table is ready">
+            <span className="small muted">{order.call
+              ? <>{order.call.seen ? <Check aria-hidden="true" /> : <BellRing aria-hidden="true" />} {order.call.seen ? 'Kitchen has seen' : 'Kitchen told'}: {COURSE_CALL[order.call.course].toLowerCase()} · {elapsedText(now - order.call.at)}</>
+              : 'Tell the kitchen the table is ready:'}</span>
+            <div className="call-buttons">
+              {[2, 3].map((c) => {
+                const held = o.held.find((h) => h.course === c)?.lines.reduce((a, l) => a + l.qty, 0) ?? 0;
+                return (
+                  <button key={c} className={`btn sm ${held ? 'primary' : 'outline'}`} aria-pressed={order.call?.course === c}
+                    onClick={() => void callCourse(order, o.lines, c).then(() => toast(`Kitchen told: ${COURSE_CALL[c].toLowerCase()}`, 'success'), (e) => toast(errorText(e), 'error'))}>
+                    {held ? <Hourglass /> : <BellRing />} {COURSE_CALL[c]}{held ? ` · ${held} on hold` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {atPass.length > 0 && (
+          <div className="banner success" role="status"><BellRing aria-hidden="true" />
+            <span className="grow">{atPass.reduce((a, l) => a + l.qty, 0)} ready at the pass</span>
+            <button className="btn success sm" onClick={() => void markServed(atPass).catch((e) => toast(errorText(e), 'error'))}><Check /> Served</button>
+          </div>
+        )}
         {paidUp && <p className="banner small" role="status"><CheckCircle2 aria-hidden="true" /> Paid in full. Close the table once the food is served.</p>}
         <div className="ticket-actions">
           <button className="btn lg outline" onClick={onSend} disabled={o.unsent.length === 0}><Send /> Send{o.unsent.length ? ` (${o.unsent.length})` : ''}</button>

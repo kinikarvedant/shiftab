@@ -9,13 +9,14 @@ import { photoFromFile } from '../../lib/photo.ts';
 import { ask, confirmBox, Empty, FoldToggle, toast, useFold } from '../../ui/index.tsx';
 import { minorDigits, parseMoney } from '../../../shared/money.ts';
 import { Area, Category, Item, Table } from '../../../shared/schema.ts';
+import { COURSE_NAME, COURSE_WHEN } from '../../../shared/courses.ts';
 import { bySort, Editor, Field, fieldErrors, move, MoveButtons, nextSort, useBusy } from './lib.tsx';
 
 const skeleton = <div className="skeleton" style={{ height: '16rem' }} />;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 // ---------- Menu ----------
-interface CatDraft { id: string; isNew: boolean; name: string; color: string; sort: number }
+interface CatDraft { id: string; isNew: boolean; name: string; color: string; sort: number; course: number }
 interface ItemDraft { id: string; isNew: boolean; name: string; price: string; categoryId: string; fromCat: string; active: boolean; sendToKitchen: boolean; sort: number;
   photo: string | null; photoChanged: boolean }
 
@@ -41,7 +42,7 @@ export function Menu() {
   const close = () => { setCat(null); setItem(null); setErr({}); };
 
   const saveCat = (d: CatDraft) => {
-    const r = Category.safeParse({ name: d.name, color: d.color, sort: d.sort });
+    const r = Category.safeParse({ name: d.name, color: d.color, sort: d.sort, course: d.course });
     setErr(fieldErrors(r, { name: 'Enter a name (up to 40 characters).', color: 'Pick a colour.' }));
     if (r.success) void run(async () => { await write('categories', { id: d.id, ...r.data }); if (d.isNew) setSel(d.id); close(); });
   };
@@ -69,7 +70,7 @@ export function Menu() {
     if (await confirmBox({ title: `Delete ${d.name}?`, message: 'Past orders keep their own copy of the name and price. To just hide it from the till, switch it off instead.', confirm: 'Delete', danger: true }))
       void run(async () => { if (data.photos.has(d.id)) await remove('photos', d.id); await remove('items', d.id); close(); });
   };
-  const newCat = () => setCat({ id: uuid(), isNew: true, name: '', color: '#8e8cff', sort: nextSort(data.cats) });
+  const newCat = () => setCat({ id: uuid(), isNew: true, name: '', color: '#8e8cff', sort: nextSort(data.cats), course: 1 });
   const editItem = (i: (typeof items)[number] | null) => current && setItem(i
     ? { id: i.id, isNew: false, name: i.name, price: (i.price / 10 ** digits).toFixed(digits), categoryId: i.categoryId, fromCat: i.categoryId, active: i.active, sendToKitchen: i.sendToKitchen, sort: i.sort,
         photo: data.photos.get(i.id) ?? null, photoChanged: false }
@@ -88,9 +89,10 @@ export function Menu() {
                 <button className="set-main" aria-pressed={c.id === current?.id} onClick={() => { setSel(c.id); fold(true); }}>
                   <span className="swatch" style={{ background: c.color }} aria-hidden="true" />
                   <span className="grow ellipsis strong">{c.name}</span>
+                  {(c.course ?? 1) > 1 && <span className="pill">{COURSE_NAME[c.course]}</span>}
                   <span className="muted small">{inCat(c.id).length}</span>
                 </button>
-                <button className="btn ghost icon" aria-label={`Edit ${c.name}`} onClick={() => setCat({ id: c.id, isNew: false, name: c.name, color: c.color, sort: c.sort })}><Pencil aria-hidden="true" /></button>
+                <button className="btn ghost icon" aria-label={`Edit ${c.name}`} onClick={() => setCat({ id: c.id, isNew: false, name: c.name, color: c.color, sort: c.sort, course: c.course ?? 1 })}><Pencil aria-hidden="true" /></button>
                 <MoveButtons name={c.name} i={i} n={data.cats.length} onMove={(by) => void run(() => move('categories', data.cats, i, by))} />
               </li>
             ))}
@@ -135,6 +137,11 @@ export function Menu() {
           </Field>
           <Field label="Colour" hint="Shown on the till buttons." error={err.color}>
             <input type="color" value={cat.color} onChange={(e) => setCat({ ...cat, color: e.target.value })} />
+          </Field>
+          <Field label="Starts cooking" hint="Mains and desserts sent with an earlier course wait on hold. Front of house taps “Ready for mains” or “Ready for dessert” when the table is ready, so the food goes out fresh.">
+            <select value={cat.course} onChange={(e) => setCat({ ...cat, course: Number(e.target.value) })}>
+              {[1, 2, 3].map((n) => <option key={n} value={n}>{COURSE_WHEN[n]}</option>)}
+            </select>
           </Field>
         </Editor>
       )}
