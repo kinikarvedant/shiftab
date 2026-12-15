@@ -157,9 +157,10 @@ export async function lock() {
   pendingUpdate?.();
 }
 
-// A new app version installs only when nobody is signed in, so a terminal never reloads mid-order.
+// A new app version installs when nobody is signed in, so a terminal never reloads mid-order. Right after the page
+// loads nothing is under way yet (a reload resumes a password sign-in), so it installs straight away then too.
 let pendingUpdate: (() => void) | null = null;
-export function updateWhenIdle(apply: () => void) { pendingUpdate = apply; if (!app.session) apply(); }
+export function updateWhenIdle(apply: () => void) { pendingUpdate = apply; if (!app.session || performance.now() < 20_000) apply(); }
 
 // Logging out must reach the server even if this device is offline right now: remember and retry.
 const PENDING_LOGOUT = 'p0.pendingLogout';

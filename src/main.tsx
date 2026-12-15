@@ -14,6 +14,8 @@ const updateSW = registerSW({
     if (getApp().session) toast('A new version of Shiftab is ready. It installs the next time this screen locks.', 'info', { label: 'Update now', run: () => void updateSW(true) });
   },
   onOfflineReady() { toast('Shiftab can now work offline on this device.', 'success'); },
+  // screens stay open for days (kitchen TVs, tills): look for a new version every hour, not only on page load
+  onRegisteredSW(_url, r) { if (r) setInterval(() => void r.update().catch(() => {}), 60 * 60_000); },
 });
 void navigator.storage?.persist?.(); // ask the browser not to evict offline data
 
